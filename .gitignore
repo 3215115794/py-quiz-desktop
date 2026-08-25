@@ -1,0 +1,33 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+build/
+dist/
+tools/
+*.spec
+*.exe
+*.zip
+*.log
+
+# 本地题库、用户数据库与导入/导出文件
+data/*
+!data/README.md
+*.docx
+*.pyquiz-wrongbook.json
+
+# 仅供本地开发、测试、设计验收与打包
+tests/
+scripts/
+docs/design/
+design-qa.md
+packaging/
+requirements-build.txt
+打包为exe.bat
+
+# 规范化仓库前的本地 Git 备份
+.local-backups/
