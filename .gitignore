@@ -15,8 +15,12 @@ tools/
 *.log
 
 # 本地题库、用户数据库与导入/导出文件
-data/*
-!data/README.md
+/data/*
+!/data/README.md
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
 *.docx
 *.pyquiz-wrongbook.json
 

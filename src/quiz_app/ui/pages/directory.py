@@ -231,7 +231,6 @@ class DirectoryPage(QWidget):
         add_action("duplicate", "复制题库", "copy", self._duplicate_category)
         add_action("delete", "删除题库", "trash", self._delete_category)
         menu.addSeparator()
-        add_action("repair", "一键修复题干数字", "refresh", self._repair_numeric_stems)
         add_action("refresh", "刷新", "refresh", self.refresh)
 
         self.import_report = QLabel()
@@ -434,7 +433,7 @@ class DirectoryPage(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择文字题库文件",
-            str(Path.cwd()),
+            str(self.window.database.imports_dir),
             "题库文件 (*.docx *.txt *.md *.pdf);;Word 文档 (*.docx);;文本文件 (*.txt *.md);;PDF 文件 (*.pdf)",
         )
         if not path:
@@ -471,23 +470,6 @@ class DirectoryPage(QWidget):
             location = f"第 {first.line_number} 段" if first.line_number else "文档结构"
             message += f" 首个问题：{location}，{first.message}。"
         self.import_report.setText(message)
-
-    def _repair_numeric_stems(self) -> None:
-        matches = self.window.database.preview_numeric_stem_repairs(limit=3)
-        if not matches:
-            self.import_report.setText("未发现需要修复题干开头数字或年份的题目。")
-            return
-        repaired = self.window.database.repair_numeric_stems()
-        sample_lines = [
-            f"{match.old_stem[:36]} → {match.new_stem[:36]}"
-            for match in matches[:2]
-        ]
-        message = f"已修复 {repaired} 道题干开头数字或年份。"
-        if sample_lines:
-            message += " 示例：" + "；".join(sample_lines)
-        self.import_report.setText(message)
-        self.refresh()
-        self.window.invalidate_data_pages(refresh_current=False)
 
 
 @dataclass(frozen=True)
@@ -591,7 +573,7 @@ class ImageOptionImportDialog(QDialog):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "选择图片选项 Word 题库",
-            str(Path.cwd()),
+            str(self.window.database.imports_dir),
             "Word 文档 (*.docx)",
         )
         if path:

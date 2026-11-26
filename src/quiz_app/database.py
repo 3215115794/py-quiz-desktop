@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
-import sys
 import hashlib
 import json
-import shutil
-import uuid
+import sqlite3
 from contextlib import contextmanager
 from datetime import datetime
-from os import environ
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Iterable, Iterator, Sequence
 
 from .models import (
@@ -25,40 +22,31 @@ from .models import (
     WrongQuestionListRow,
     WrongRound,
 )
-from .numeric_stem_repair import NumericStemRepairMatch, repair_stem
 from .shortcuts import SHORTCUT_DEFAULTS
+from .storage import default_db_path
 
 
 _FILTER_UNSET = object()
 
 
-def default_db_path() -> Path:
-    override = environ.get("PYQUIZ_DB_PATH", "").strip()
-    if override:
-        return Path(override).expanduser().resolve()
-    if getattr(sys, "frozen", False):
-        base = Path(environ.get("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
-        return base / "PyQuizDesktop" / "quiz_app.db"
-    return Path(__file__).resolve().parents[2] / "data" / "quiz_app.db"
-
-
 class QuizDatabase:
     def __init__(self, path: str | Path | None = None) -> None:
         self._memory_connection: sqlite3.Connection | None = None
-        self._temporary_storage_root: Path | None = None
+        self._temporary_directory: TemporaryDirectory | None = None
         if path == ":memory:":
             self.path: Path | str = ":memory:"
+            self._temporary_directory = TemporaryDirectory(prefix="pyquiz-")
+            self.data_dir = Path(self._temporary_directory.name)
             self._memory_connection = self._open_connection(":memory:")
-            temp_parent = Path.cwd() / "build" / "tmp_media"
-            temp_parent.mkdir(parents=True, exist_ok=True)
-            self._temporary_storage_root = temp_parent / f"pyquiz_media_{uuid.uuid4().hex}"
-            self._temporary_storage_root.mkdir(parents=True, exist_ok=True)
-            self._storage_root = self._temporary_storage_root
         else:
-            self.path = Path(path) if path is not None else default_db_path()
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self._storage_root = self.path.parent
-        self.media_root = self._storage_root / "media" / "question_images"
+            self.path = Path(path).expanduser().resolve() if path is not None else default_db_path()
+            self.data_dir = self.path.parent
+            self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.media_root = self.data_dir / "media" / "question_images"
+        self.imports_dir = self.data_dir / "imports"
+        self.exports_dir = self.data_dir / "exports"
+        self.imports_dir.mkdir(exist_ok=True)
+        self.exports_dir.mkdir(exist_ok=True)
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -77,15 +65,15 @@ class QuizDatabase:
         if self._memory_connection is not None:
             self._memory_connection.close()
             self._memory_connection = None
-        if self._temporary_storage_root is not None:
-            shutil.rmtree(self._temporary_storage_root, ignore_errors=True)
-            self._temporary_storage_root = None
+        if self._temporary_directory is not None:
+            self._temporary_directory.cleanup()
+            self._temporary_directory = None
 
     def resolve_media_path(self, image_path: str) -> Path:
         path = Path(image_path)
         if path.is_absolute():
             return path
-        return self._storage_root / path
+        return self.data_dir / path
 
     def _open_connection(self, path: str | Path) -> sqlite3.Connection:
         conn = sqlite3.connect(path)
@@ -685,49 +673,6 @@ class QuizDatabase:
             if question_type in counts:
                 counts[question_type] = int(row["count"])
         return counts
-
-    def preview_numeric_stem_repairs(self, limit: int | None = None) -> list[NumericStemRepairMatch]:
-        with self.connect() as conn:
-            return self._numeric_stem_repair_matches(conn, limit=limit)
-
-    def repair_numeric_stems(self) -> int:
-        with self.connect() as conn:
-            matches = self._numeric_stem_repair_matches(conn)
-            updated = 0
-            for match in matches:
-                cursor = conn.execute(
-                    """
-                    UPDATE questions
-                    SET stem = ?
-                    WHERE id = ? AND stem = ?
-                    """,
-                    (match.new_stem, match.question_id, match.old_stem),
-                )
-                updated += cursor.rowcount
-            return updated
-
-    def _numeric_stem_repair_matches(
-        self,
-        conn: sqlite3.Connection,
-        *,
-        limit: int | None = None,
-    ) -> list[NumericStemRepairMatch]:
-        rows = conn.execute("SELECT id, stem FROM questions ORDER BY id").fetchall()
-        matches: list[NumericStemRepairMatch] = []
-        for row in rows:
-            fixed = repair_stem(str(row["stem"]))
-            if fixed is None:
-                continue
-            matches.append(
-                NumericStemRepairMatch(
-                    question_id=int(row["id"]),
-                    old_stem=str(row["stem"]),
-                    new_stem=fixed,
-                )
-            )
-            if limit is not None and len(matches) >= limit:
-                break
-        return matches
 
     def set_starred(self, question_id: int, is_starred: bool) -> None:
         with self.connect() as conn:
@@ -2018,7 +1963,7 @@ class QuizDatabase:
 
     def _relative_media_path(self, path: Path) -> str:
         try:
-            return path.relative_to(self._storage_root).as_posix()
+            return path.relative_to(self.data_dir).as_posix()
         except ValueError:
             return str(path)
 
@@ -2038,7 +1983,7 @@ class QuizDatabase:
     def _delete_media_file(self, image_path: str) -> None:
         path = self.resolve_media_path(image_path)
         try:
-            path.resolve().relative_to(self._storage_root.resolve())
+            path.resolve().relative_to(self.media_root.resolve())
         except ValueError:
             return
         try:

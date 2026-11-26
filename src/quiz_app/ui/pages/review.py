@@ -743,7 +743,7 @@ class WrongBookPage(QWidget):
         if not round_ids:
             QMessageBox.information(self, "导出错题本", "请至少选择一个错题轮次。")
             return
-        default_path = Path.cwd() / default_wrong_book_docx_export_name()
+        default_path = self.window.database.exports_dir / default_wrong_book_docx_export_name()
         path, selected_filter = QFileDialog.getSaveFileName(
             self,
             "导出错题本",
@@ -777,7 +777,7 @@ class WrongBookPage(QWidget):
         path, _ = QFileDialog.getOpenFileName(
             self,
             "导入错题本",
-            str(Path.cwd()),
+            str(self.window.database.exports_dir),
             "错题本文件 (*.pyquiz-wrongbook.json *.json);;JSON 文件 (*.json)",
         )
         if not path:

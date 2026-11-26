@@ -4,15 +4,14 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .importer import _normalize_answer, _validate_question
+from .importer import _normalize_answer, _strip_question_number, _validate_question
 from .models import ImportFailure, ImportResult, ImportedOption, ImportedQuestion
 
 
 QUESTION_HINT_RE = re.compile(r"(单选|单项|多选|多项|判断|是非|填空)", re.I)
-QUESTION_PREFIX_RE = re.compile(
-    r"^\s*(?:(?:第\s*)?\d+\s*题[、.．)）]?|[（(]\s*\d+\s*[）)]|\d+\s*[、.．)）:：]|[一二三四五六七八九十百千]+[、.．])\s*"
+NUMERIC_STEM_RE = re.compile(
+    r"^\s*(?:\d+\s*(?:[.．:：]\d|题)|\d{1,4}\s*(?:年|世纪|月|日)|\d{2,4}\s*[-—－]\s*\d{2,4})"
 )
-NUMERIC_STEM_RE = re.compile(r"^\s*(?:\d{1,4}\s*(?:年|世纪|年代|月|日)|\d{2,4}\s*[-—－]\s*\d{2,4})")
 PAGE_MARKER_RE = re.compile(r"^【第\s*\d+\s*页】$")
 OPTION_RE = re.compile(
     r"^\s*(?:[（(]\s*(?P<bracket_label>[A-Ha-h])\s*[）)]|(?P<label>[A-Ha-h])\s*[\.\．、:：)])\s*(?P<content>.*?)\s*$"
@@ -133,8 +132,8 @@ def parse_loose_text(text: str, source_path: str | Path) -> ImportResult:
             pending = _QuestionBlock(line_number, question_type, [stem], [])
             continue
 
-        if inherited_type is not None and pending is None and NUMERIC_STEM_RE.match(line):
-            pending = _QuestionBlock(line_number, inherited_type, [_strip_question_noise(line)], [])
+        if pending is None and NUMERIC_STEM_RE.match(line):
+            pending = _QuestionBlock(line_number, inherited_type or "", [line], [])
             continue
 
         if pending is not None:
@@ -144,7 +143,7 @@ def parse_loose_text(text: str, source_path: str | Path) -> ImportResult:
                 continue
             pending.stem_parts.append(line)
         elif QUESTION_HINT_RE.search(line):
-            pending = _QuestionBlock(line_number, _infer_type_from_text(line, ""), [_strip_question_noise(line)], [])
+            pending = _QuestionBlock(line_number, _infer_type_from_text(line, ""), [_strip_question_number(line)], [])
         else:
             failures.append(ImportFailure(line_number, "无法识别的题库段落", line))
 
@@ -315,14 +314,16 @@ def _finish_block(
 
 
 def _detect_question_start(line: str, inherited_type: str | None = None) -> tuple[str | None, str]:
-    type_match = TYPE_RE.search(line)
-    cleaned = _strip_question_noise(line)
+    unnumbered = _strip_question_number(line)
+    type_match = TYPE_RE.search(unnumbered)
     if type_match:
         question_type = _map_type(type_match.group("type"))
-        cleaned = _strip_question_noise(TYPE_RE.sub("", line, count=1))
-        return question_type, cleaned
-    if QUESTION_PREFIX_RE.match(line):
-        return inherited_type or "", _strip_question_noise(line)
+        stem = (unnumbered[:type_match.start()] + unnumbered[type_match.end():]).strip()
+        if unnumbered == line:
+            stem = _strip_question_number(stem)
+        return question_type, stem
+    if unnumbered != line:
+        return inherited_type or "", unnumbered
     return None, line
 
 
@@ -357,7 +358,7 @@ def _map_type(raw_type: str) -> str:
 
 
 def _section_type(line: str) -> str | None:
-    cleaned = QUESTION_PREFIX_RE.sub("", line).strip()
+    cleaned = _strip_question_number(line)
     cleaned = re.sub(r"^(?:章节|篇章|部分|模块|单元|练习|题型)\s*[:：-]*", "", cleaned).strip()
     cleaned = re.sub(r"[\s:：-]+$", "", cleaned)
     if not cleaned:
@@ -394,7 +395,7 @@ def split_question_text_blocks(text: str) -> tuple[QuestionTextBlock, ...]:
         if question_type is not None:
             starts.append(index)
             continue
-        if inherited_type is not None and NUMERIC_STEM_RE.match(line):
+        if NUMERIC_STEM_RE.match(line):
             starts.append(index)
     if not starts:
         stripped = text.strip()
@@ -411,10 +412,6 @@ def split_question_text_blocks(text: str) -> tuple[QuestionTextBlock, ...]:
         if block_text:
             blocks.append(QuestionTextBlock(starts[index] + 1, block_text))
     return tuple(blocks)
-
-
-def _strip_question_noise(line: str) -> str:
-    return QUESTION_PREFIX_RE.sub("", line).strip()
 
 
 def _clean_line(line: str) -> str:

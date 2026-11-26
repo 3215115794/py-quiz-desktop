@@ -31,7 +31,12 @@ IMAGE_QUESTION_RE = re.compile(
     r"^[（(](?P<type>单选题|多选题|判断题|填空题)[）)]\s*(?P<stem>.*)$"
 )
 QUESTION_NUMBER_RE = re.compile(
-    r"^\s*(?:(?:第\s*)?\d+\s*题[、.．)）]?|[（(]\s*\d+\s*[）)]|\d+\s*[、.．)）:：]|[一二三四五六七八九十百千]+[、.．])\s*"
+    r"^\s*(?:"
+    r"(?:第\s*\d+\s*题|\d+\s*题(?=[\s、.．)）:：]|$))[、.．)）:：]?|"
+    r"[（(]\s*\d+\s*[）)]|"
+    r"\d+\s*(?:[、)）]|[.．:：](?!\d))|"  # Keep the separators in 3.14 and 8:30.
+    r"[一二三四五六七八九十百千]+[、.．]"
+    r")\s*"
 )
 IMAGE_OPTION_LABELS = ("A", "B", "C", "D")
 
@@ -345,10 +350,14 @@ def _detect_image_question_start(text: str) -> tuple[str | None, str]:
     cleaned = _clean_text(text)
     if not cleaned or OPTION_RE.match(cleaned) or ANSWER_RE.match(cleaned):
         return None, cleaned
-    type_match = IMAGE_QUESTION_RE.match(cleaned)
+    unnumbered = _strip_question_number(cleaned)
+    type_match = IMAGE_QUESTION_RE.match(unnumbered)
     if type_match:
-        return QUESTION_TYPE_FROM_WORD[type_match.group("type")], _strip_question_number(type_match.group("stem"))
-    return "", _strip_question_number(cleaned)
+        stem = type_match.group("stem").strip()
+        if unnumbered == cleaned:
+            stem = _strip_question_number(stem)
+        return QUESTION_TYPE_FROM_WORD[type_match.group("type")], stem
+    return "", unnumbered
 
 
 def _finish_image_import_block(

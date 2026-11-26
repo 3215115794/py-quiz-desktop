@@ -97,6 +97,7 @@ def export_wrong_book(
         "exported_at": _now(),
         "rounds": rounds,
     }
+    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return WrongBookIOResult(round_count=len(rounds), item_count=item_count)
 
